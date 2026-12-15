@@ -53,6 +53,10 @@ Las herramientas del motor se abren desde el menú **«2070 ▾»** de la cabece
 - **Modo seguro de tiradas:** interruptor del DJ que devuelve todas las tiradas al sistema base al momento.
 - Las acciones que afectan a otros actores las valida y ejecuta el cliente del DJ.
 
+## Cambios de la versión 0.9.2
+
+- **Recarga de la Satara de Maven y otras armas de varias recámaras.** El botón **Recargar** de la ficha llena las recámaras vacías y sincroniza el contador y la reserva. Se reconocen los cartuchos ya descontados por la recarga anterior. **Equipo 2070** permite elegir la munición de cada recámara por separado. El Masamune de Hardpoint conserva la recarga nativa de RED.
+
 ## Cambios de la versión 0.9.1
 
 - Corrección H05 y P02 de la auditoría global de Codex: guardar el editor de una arquitectura ya no puede deshacer una revelación de piso ni un cambio de público hechos a la vez. El guardado lo hace el DJ activo en la misma cola que «Revelar» y «Mostrar a jugadores», y usa los valores más recientes.
