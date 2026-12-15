@@ -21,6 +21,7 @@ Las herramientas del motor se abren desde el menú **«2070 ▾»** de la cabece
 **Armas y conversiones** (consola «Equipo 2070»)
 - Bonificadores de daño crítico, daño por modo de disparo y armas inteligentes que exigen enlace (cable, empuñadura o neuropuerto).
 - Armas cargables, consumo de munición por ataque, munición mínima para disparar, cerrojo manual y armas de varias recámaras.
+- En armas con varias recámaras, **Recargar** desde la ficha llena las vacías con la munición elegida. Desde **Equipo 2070** se pueden cargar y vaciar por separado para mezclar municiones.
 - Requisitos de uso con herida crítica si no se cumplen, y elección de herida crítica tras un daño crítico.
 
 **Ciberequipo**
@@ -51,6 +52,10 @@ Las herramientas del motor se abren desde el menú **«2070 ▾»** de la cabece
 - «Estilo de hoja» opcional: hoja original, hoja 2070 o hoja 2070 clara.
 - **Modo seguro de tiradas:** interruptor del DJ que devuelve todas las tiradas al sistema base al momento.
 - Las acciones que afectan a otros actores las valida y ejecuta el cliente del DJ.
+
+## Cambios de la versión 0.9.2
+
+- **Recarga de la Satara de Maven y otras armas de varias recámaras.** El botón **Recargar** de la ficha llena las recámaras vacías y sincroniza el contador y la reserva. Se reconocen los cartuchos ya descontados por la recarga anterior. **Equipo 2070** permite elegir la munición de cada recámara por separado. El Masamune de Hardpoint conserva la recarga nativa de RED.
 
 ## Cambios de la versión 0.9.1
 

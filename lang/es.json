@@ -296,6 +296,7 @@
       "load": "Cargar",
       "unload": "Vaciar",
       "loadChamber": "Cargar recámara",
+      "reloadChambers": "Recargar recámaras",
       "noAmmo": "No tienes munición compatible con esta arma.",
       "critBonus": "Crítico +{value}",
       "critChoose": "Crítico: tira {rolls} y elige",
