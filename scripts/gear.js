@@ -1,6 +1,6 @@
 /**
  * Armas, conversiones, munición y ciberequipo 2070 (M5).
- * Se engancha a RED con libWrapper: creación y confirmación de tiradas de Item, instalación de
+ * Se engancha a RED con libWrapper: tiradas y recarga de Item, instalación de
  * ciberequipo, Humanidad máxima, penalización por estado de heridas y tiradas de característica.
  */
 import { MODULE_ID, getCapabilities, rollSafeMode } from "./schema.js";
@@ -66,6 +66,30 @@ function ammoSnapshot(ammo) {
   const pick = ["type", "variety", "overrides", "ablationValue"];
   return { id: ammo.id, name: ammo.name, system: Object.fromEntries(pick.map((k) => [k, foundry.utils.deepClone(ammo.system[k])])), flags: foundry.utils.deepClone(ammo.flags?.[MODULE_ID] ?? null) };
 }
+
+/** Reconcilia armas ya usadas con la recarga nativa, que solo actualizaba el contador de RED. */
+function chamberContents(item, cap, state = getState(item)) {
+  const chambers = Array.from({ length: cap.chambers }, (_, i) => state.chambers?.[i] ?? null);
+  const magazine = Math.min(chambers.length, Math.max(0, item.system.magazine?.value ?? 0));
+  let loaded = chambers.filter(Boolean).length;
+  while (loaded > magazine) {
+    chambers[firingChamber(chambers, state.activeChamber ?? 0)] = null;
+    loaded -= 1;
+  }
+  if (loaded < magazine) {
+    const [ammo] = item.getInstalledItems("ammo");
+    // Los cartuchos añadidos por RED ya se descontaron de la reserva.
+    if (ammo) {
+      for (let i = 0; i < chambers.length && loaded < magazine; i += 1) {
+        if (chambers[i]) continue;
+        chambers[i] = ammoSnapshot(ammo);
+        loaded += 1;
+      }
+    }
+  }
+  return chambers;
+}
+
 /** Hace que RED lea la munición de la recámara en lugar de la munición instalada. */
 const useChamberAmmo = (item, snap) => { if (snap) item._getLoadedAmmoProp = (prop) => foundry.utils.getProperty(snap.system, prop); };
 
@@ -244,7 +268,9 @@ function onCreateRoll(wrapped, type, actor, extraData = []) {
   if (weapon) {
     caps = weaponCaps(item);
     state = getState(item);
-    if (find(caps, "multi-chamber")) {
+    const multi = find(caps, "multi-chamber");
+    if (multi) {
+      state.chambers = chamberContents(item, multi, state);
       const attack = ["attack", "aimed", "autofire", "suppressive"].includes(type);
       const i = attack ? firingChamber(state.chambers ?? [], state.activeChamber ?? 0) : -1;
       useChamberAmmo(item, attack ? state.chambers?.[i] : state.lastShot?.ammo);
@@ -291,15 +317,13 @@ async function applyUserRequirements(item, actor, caps) {
   }
 }
 
-async function afterAttack(item, actor, roll, info) {
+async function afterAttack(item, actor, info, chambers) {
   const caps = activeCaps(weaponCaps(item), actor);
-  const state = getState(item);
   const patch = { lastShot: { insufficientDamage: info.insufficientDamage ?? null, spMultiplier: null, ammo: null } };
   const notes = [];
 
   if (find(caps, "bolt-action")) patch.boltLocked = true;
-  if (info.chamber !== null && info.chamber >= 0) {
-    const chambers = [...(state.chambers ?? [])];
+  if (chambers) {
     patch.lastShot.ammo = chambers[info.chamber] ?? null;
     chambers[info.chamber] = null;
     patch.chambers = chambers;
@@ -352,10 +376,15 @@ async function onConfirmRoll(wrapped, cprRoll, ...args) {
   const actor = item.actor;
   const weapon = actor && WEAPON_HOSTS.has(item.type);
   const info = cprRoll?.er2070;
+  let chambers;
   try {
     if (weapon && info && isAttack(cprRoll)) {
       applyAttackChoices(item, actor, cprRoll, info);
-      if (info.chamber !== null && info.chamber >= 0) useChamberAmmo(item, getState(item).chambers?.[info.chamber]);
+      const multi = find(weaponCaps(item), "multi-chamber");
+      if (multi && info.chamber !== null && info.chamber >= 0) {
+        chambers = chamberContents(item, multi);
+        useChamberAmmo(item, chambers[info.chamber]);
+      }
       // RED gasta 1 bala (10 en autofuego): se sustituye solo para este disparo.
       if (info.consume !== null) item.bulletConsumption = () => info.consume;
     }
@@ -366,7 +395,7 @@ async function onConfirmRoll(wrapped, cprRoll, ...args) {
   const result = await wrapped(cprRoll, ...args);
   countInterfaceRoll(item, cprRoll);
   try {
-    if (weapon && info && isAttack(cprRoll)) await afterAttack(item, actor, cprRoll, info);
+    if (weapon && info && isAttack(cprRoll)) await afterAttack(item, actor, info, chambers);
     else if (weapon && isDamage(cprRoll)) await afterDamage(item, actor, cprRoll);
   } catch (err) {
     console.error(`${MODULE_ID} |`, err);
@@ -549,15 +578,16 @@ async function toggleRicochet(actor, item) {
   return gmExec("approveRicochet", { actorUuid: actor.uuid, itemId: item.id });
 }
 
-function pickAmmo(actor, item) {
+function pickAmmo(actor, item, reload = false) {
   const ammo = actor.itemTypes.ammo.filter((a) => (item.system.ammoVariety ?? []).includes(a.system.variety) && a.system.amount > 0);
   if (!ammo.length) {
     ui.notifications.warn(L("gear.noAmmo"));
     return Promise.resolve(null);
   }
+  if (reload && ammo.length === 1) return Promise.resolve(ammo[0]);
   const options = ammo.map((a) => `<option value="${a.id}">${esc(a.name)} [x${a.system.amount}]</option>`).join("");
   return Dialog.prompt({
-    title: L("gear.loadChamber"),
+    title: L(reload ? "gear.reloadChambers" : "gear.loadChamber"),
     content: `<div class="form-group"><select name="ammo">${options}</select></div>`,
     label: L("net.ok"),
     callback: (html) => actor.items.get((html[0] ?? html).querySelector("[name=ammo]").value),
@@ -565,21 +595,71 @@ function pickAmmo(actor, item) {
   });
 }
 
-/** Carga o vacía una recámara. RED ve en el cargador el total de recámaras cargadas. */
-async function setChamber(actor, item, index, load) {
-  const cap = find(weaponCaps(item), "multi-chamber");
-  const chambers = Array.from({ length: cap.chambers }, (_, i) => getState(item).chambers?.[i] ?? null);
-  if (load) {
-    const ammo = await pickAmmo(actor, item);
-    if (!ammo) return;
-    await ammo.update({ "system.amount": ammo.system.amount - 1 });
-    chambers[index] = ammoSnapshot(ammo);
-  } else {
-    const back = actor.items.get(chambers[index]?.id);
-    if (back) await back.update({ "system.amount": back.system.amount + 1 });
-    chambers[index] = null;
+const pendingChamberActions = new WeakSet();
+async function withChamberAction(actor, action) {
+  if (pendingChamberActions.has(actor)) return;
+  pendingChamberActions.add(actor);
+  try {
+    return await action();
+  } finally {
+    pendingChamberActions.delete(actor);
   }
-  await item.update({ "system.magazine.value": chambers.filter(Boolean).length, [`flags.${MODULE_ID}.state.chambers`]: chambers });
+}
+
+/** Actualiza juntos la reserva, las recámaras y el contador que muestra RED. */
+function updateChambers(actor, item, chambers, ammo, difference) {
+  const updates = [{ _id: item.id, "system.magazine.value": chambers.filter(Boolean).length, [`flags.${MODULE_ID}.state.chambers`]: chambers }];
+  if (ammo) updates.push({ _id: ammo.id, "system.amount": ammo.system.amount + difference });
+  return actor.updateEmbeddedDocuments("Item", updates);
+}
+
+/** Carga o vacía desde la consola una recámara concreta para poder mezclar municiones. */
+function setChamber(actor, item, index, load) {
+  return withChamberAction(actor, async () => {
+    const cap = find(weaponCaps(item), "multi-chamber");
+    if (!cap || index < 0 || index >= cap.chambers) return;
+    const ammo = load ? await pickAmmo(actor, item) : null;
+    const chambers = chamberContents(item, cap);
+    if (load) {
+      if (!ammo || ammo.system.amount < 1 || chambers[index]) return;
+      chambers[index] = ammoSnapshot(ammo);
+      return updateChambers(actor, item, chambers, ammo, -1);
+    }
+    if (!chambers[index]) return;
+    const back = actor.items.get(chambers[index].id);
+    chambers[index] = null;
+    return updateChambers(actor, item, chambers, back, 1);
+  });
+}
+
+function reloadChambers(actor, item, cap) {
+  return withChamberAction(actor, async () => {
+    if (chamberContents(item, cap).every(Boolean)) return;
+    const ammo = await pickAmmo(actor, item, true);
+    if (!ammo) return;
+
+    const chambers = chamberContents(item, cap);
+    let consumed = 0;
+    for (let i = 0; i < chambers.length && consumed < ammo.system.amount; i += 1) {
+      if (chambers[i]) continue;
+      chambers[i] = ammoSnapshot(ammo);
+      consumed += 1;
+    }
+    if (consumed) return updateChambers(actor, item, chambers, ammo, -consumed);
+  });
+}
+
+/** El botón de RED debe modificar recámaras, no solo el contador del cargador. */
+function onItemAction(wrapped, actor, attributes) {
+  const action = attributes?.["data-action"]?.nodeValue;
+  if (this.actor && this.system.isRanged && (action === "reload-ammo" || action === "select-ammo")) {
+    const multi = find(activeCaps(weaponCaps(this), this.actor), "multi-chamber");
+    if (multi) {
+      if (action === "reload-ammo") return reloadChambers(this.actor, this, multi);
+      return new GearConsole(this.actor).render(true);
+    }
+  }
+  return wrapped(actor, attributes);
 }
 
 async function activate(actor, item, cap) {
@@ -663,8 +743,7 @@ class GearConsole extends Application {
     let chambers = "";
     const multi = find(active, "multi-chamber");
     if (multi) {
-      chambers = Array.from({ length: multi.chambers }, (_, i) => {
-        const ch = state.chambers?.[i];
+      chambers = chamberContents(item, multi, state).map((ch, i) => {
         const current = (state.activeChamber ?? 0) === i;
         return `<li>${L("gear.chamber", { n: i + 1 })}: ${ch ? esc(ch.name) : L("gear.empty")} ${current ? `· <strong>${L("gear.activeChamber")}</strong>` : `<button data-action="chamber-active" data-item="${item.id}" data-index="${i}">${L("gear.useChamber")}</button>`}
           <button data-action="${ch ? "chamber-unload" : "chamber-load"}" data-item="${item.id}" data-index="${i}">${L(ch ? "gear.unload" : "gear.load")}</button></li>`;
@@ -831,6 +910,7 @@ export function registerGearHooks() {
   const actor = "CONFIG.Actor.documentClass.prototype";
   libWrapper.register(MODULE_ID, `${item}.createRoll`, onCreateRoll, "WRAPPER");
   libWrapper.register(MODULE_ID, `${item}.confirmRoll`, onConfirmRoll, "WRAPPER");
+  libWrapper.register(MODULE_ID, `${item}.doAction`, onItemAction, "MIXED");
   libWrapper.register(MODULE_ID, `${actor}.installCyberware`, onInstallCyberware, "MIXED");
   libWrapper.register(MODULE_ID, `${actor}._calcMaxHumanity`, onCalcMaxHumanity, "WRAPPER");
   libWrapper.register(MODULE_ID, `${actor}.getWoundStateMods`, onWoundStateMods, "WRAPPER");

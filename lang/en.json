@@ -296,6 +296,7 @@
       "load": "Load",
       "unload": "Unload",
       "loadChamber": "Load chamber",
+      "reloadChambers": "Reload chambers",
       "noAmmo": "You have no ammunition compatible with this weapon.",
       "critBonus": "Critical +{value}",
       "critChoose": "Critical: roll {rolls} and choose",
